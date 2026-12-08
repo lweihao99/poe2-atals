@@ -1,0 +1,6 @@
+{
+  "name": "PoE2 Market Atlas",
+  "description": "Path of Exile 2 全栈行情分析、跨通货套利雷达、终局做装期望模拟、巅峰 Boss 收益追踪与 Trade2 油猴同步工作台。",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
