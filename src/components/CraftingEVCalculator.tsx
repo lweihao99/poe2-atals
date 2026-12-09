@@ -1,5 +1,5 @@
-import { useMemo, useState } from 'react';
-import { Plus, Trash2 } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { Bookmark, Plus, Save, Trash2 } from 'lucide-react';
 import {
   Area,
   AreaChart,
@@ -10,6 +10,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
+import { deleteSavedConfig, fetchSavedConfigs, saveConfig } from '../lib/api';
 import {
   CRAFT_PRESETS,
   evaluateCraftingPipeline,
@@ -17,12 +18,24 @@ import {
 } from '../lib/engines';
 import type { CraftMethodType, CraftStage, FailureRule } from '../lib/engines';
 import { convertPrice, formatCurrency, UNIT_LABELS } from '../shared/types';
-import type { CurrencyRates, CurrencyUnit, MarketItem } from '../shared/types';
+import type {
+  CurrencyRates,
+  CurrencyUnit,
+  MarketItem,
+  SavedConfigRecord,
+} from '../shared/types';
+
+interface SavedCraftPayload {
+  finishedPriceEx: number;
+  stages: CraftStage[];
+}
 
 interface CraftingEVCalculatorProps {
+  league: string;
   items: MarketItem[];
   rates: CurrencyRates;
   baseCurrency: CurrencyUnit;
+  token: string;
 }
 
 const METHOD_LABELS: Record<CraftMethodType, string> = {
@@ -34,9 +47,11 @@ const METHOD_LABELS: Record<CraftMethodType, string> = {
 };
 
 export function CraftingEVCalculator({
+  league,
   items,
   rates,
   baseCurrency,
+  token,
 }: CraftingEVCalculatorProps) {
   const [activePresetId, setActivePresetId] = useState<string>(CRAFT_PRESETS[0].id);
   const [stages, setStages] = useState<CraftStage[]>(() =>
@@ -45,6 +60,67 @@ export function CraftingEVCalculator({
   const [finishedPriceEx, setFinishedPriceEx] = useState<number>(
     CRAFT_PRESETS[0].finishedMarketPriceEx
   );
+
+  // SQLite persisted custom recipes
+  const [savedRecipes, setSavedRecipes] = useState<Array<SavedConfigRecord<SavedCraftPayload>>>([]);
+  const [saveName, setSaveName] = useState<string>('');
+  const [savingRecipe, setSavingRecipe] = useState<boolean>(false);
+  const [saveMsg, setSaveMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    fetchSavedConfigs<SavedCraftPayload>('crafting_preset')
+      .then((list) => setSavedRecipes(list))
+      .catch(() => {
+        // non-fatal
+      });
+  }, [league]);
+
+  const handleSaveRecipe = async () => {
+    const clean = saveName.trim();
+    if (!clean) {
+      setSaveMsg('请先输入方案名称');
+      return;
+    }
+    setSavingRecipe(true);
+    setSaveMsg(null);
+    try {
+      await saveConfig<SavedCraftPayload>(
+        {
+          kind: 'crafting_preset',
+          name: clean,
+          league: '',
+          payload: { finishedPriceEx, stages },
+        },
+        token
+      );
+      const list = await fetchSavedConfigs<SavedCraftPayload>('crafting_preset');
+      setSavedRecipes(list);
+      setActivePresetId(`saved:${clean}`);
+      setSaveName('');
+      setSaveMsg(`方案「${clean}」已保存至 SQLite`);
+      setTimeout(() => setSaveMsg(null), 2400);
+    } catch (err) {
+      setSaveMsg(err instanceof Error ? err.message : '保存失败');
+    } finally {
+      setSavingRecipe(false);
+    }
+  };
+
+  const handleLoadSavedRecipe = (rec: SavedConfigRecord<SavedCraftPayload>) => {
+    if (!rec.payload || !Array.isArray(rec.payload.stages)) return;
+    setActivePresetId(`saved:${rec.name}`);
+    setStages(structuredClone(rec.payload.stages));
+    setFinishedPriceEx(Number(rec.payload.finishedPriceEx) || 1000);
+  };
+
+  const handleDeleteSavedRecipe = async (id: number) => {
+    try {
+      await deleteSavedConfig(id, token);
+      setSavedRecipes((prev) => prev.filter((r) => r.id !== id));
+    } catch (err) {
+      setSaveMsg(err instanceof Error ? err.message : '删除失败');
+    }
+  };
 
   const finishedPriceBase = useMemo(
     () => convertPrice(finishedPriceEx, 'exalted', baseCurrency, rates),
@@ -171,34 +247,96 @@ export function CraftingEVCalculator({
 
   return (
     <div className="space-y-6">
-      {/* Preset Selector & Verdict KPI Strip */}
-      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#252A36] pb-4">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="text-xs text-[#8F9AB0] mr-1">终局工艺模板:</span>
-          {CRAFT_PRESETS.map((preset) => (
+      {/* Preset Selector & SQLite Save Bar */}
+      <div className="space-y-3 border-b border-[#252A36] pb-4">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-xs text-[#8F9AB0] mr-1">终局工艺模板:</span>
+            {CRAFT_PRESETS.map((preset) => (
+              <button
+                key={preset.id}
+                type="button"
+                onClick={() => applyPreset(preset.id)}
+                className={`px-3 py-1.5 text-xs font-medium rounded-md border transition-colors whitespace-nowrap ${
+                  activePresetId === preset.id
+                    ? 'bg-[#1D222E] border-[#C89B53] text-[#E4C07A]'
+                    : 'bg-[#13161C] border-[#252A36] text-[#9AA5B8] hover:text-[#E6EAF2]'
+                }`}
+              >
+                {preset.title}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              type="text"
+              value={saveName}
+              onChange={(e) => setSaveName(e.target.value)}
+              placeholder="命名当前方案存档..."
+              className="w-40 px-2.5 py-1.5 text-xs bg-[#0C0E12] border border-[#252A36] rounded-md text-[#E6EAF2] placeholder:text-[#5B657A] focus:outline-none focus:border-[#C89B53]"
+            />
             <button
-              key={preset.id}
               type="button"
-              onClick={() => applyPreset(preset.id)}
-              className={`px-3 py-1.5 text-xs font-medium rounded-md border transition-colors whitespace-nowrap ${
-                activePresetId === preset.id
-                  ? 'bg-[#1D222E] border-[#C89B53] text-[#E4C07A]'
-                  : 'bg-[#13161C] border-[#252A36] text-[#9AA5B8] hover:text-[#E6EAF2]'
-              }`}
+              onClick={handleSaveRecipe}
+              disabled={savingRecipe}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border border-[#2E3545] bg-[#161A22] text-[#E4C07A] hover:border-[#C89B53] disabled:opacity-50 whitespace-nowrap"
             >
-              {preset.title}
+              <Save className="w-3.5 h-3.5" />
+              保存方案
             </button>
-          ))}
+            <button
+              type="button"
+              onClick={addStage}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-md bg-[#C89B53] text-[#0C0E12] hover:bg-[#D9AF6B] transition-colors whitespace-nowrap shrink-0"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              新增做装阶段
+            </button>
+          </div>
         </div>
 
-        <button
-          type="button"
-          onClick={addStage}
-          className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-md bg-[#C89B53] text-[#0C0E12] hover:bg-[#D9AF6B] transition-colors whitespace-nowrap shrink-0"
-        >
-          <Plus className="w-3.5 h-3.5" />
-          新增做装阶段
-        </button>
+        {(savedRecipes.length > 0 || saveMsg) && (
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+            <div className="flex flex-wrap items-center gap-2">
+              {savedRecipes.length > 0 && (
+                <>
+                  <span className="inline-flex items-center gap-1 text-xs text-[#8F9AB0]">
+                    <Bookmark className="w-3 h-3 text-[#C89B53]" />
+                    我的存档:
+                  </span>
+                  {savedRecipes.map((rec) => (
+                    <div
+                      key={rec.id}
+                      className={`inline-flex items-center rounded-md border text-xs ${
+                        activePresetId === `saved:${rec.name}`
+                          ? 'bg-[#1D222E] border-[#C89B53] text-[#E4C07A]'
+                          : 'bg-[#13161C] border-[#252A36] text-[#CBD3E1]'
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => handleLoadSavedRecipe(rec)}
+                        className="px-2.5 py-1 hover:text-[#E4C07A] whitespace-nowrap"
+                      >
+                        {rec.name}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteSavedRecipe(rec.id)}
+                        title="删除存档"
+                        className="px-1.5 py-1 text-[#6F7B91] hover:text-[#EF4444] border-l border-[#252A36]"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                      </button>
+                    </div>
+                  ))}
+                </>
+              )}
+            </div>
+            {saveMsg && <span className="text-xs text-[#4ADE80]">{saveMsg}</span>}
+          </div>
+        )}
       </div>
 
       {/* 4-Column KPI Row */}

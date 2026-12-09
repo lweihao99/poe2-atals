@@ -114,7 +114,9 @@ docker run -d \
 | 方法与路径 | 鉴权 | 说明 |
 | :--- | :--- | :--- |
 | `GET /atlas-helper.user.js` | 公开 | 获取自动注入当前站点地址的油猴脚本 |
-| `GET /api/market?league=...` | 公开 | 获取指定联赛最新聚合行情、汇率与统计 |
+| `GET /api/external/leagues` | 公开 | 从 `poe.ninja` 拉取当前活跃的 PoE2 实时联赛列表 |
+| `POST /api/market/sync-live` | 写令牌 | 从 `poe.ninja` PoE2 Economy API 拉取通货、预兆、精华、碎片与灵魂核心实时行情及快照入库 |
+| `GET /api/market?league=...` | 公开 | 获取指定联赛最新聚合行情、汇率、数据来源与统计 |
 | `GET /api/market/history?league=...&item=...` | 公开 | 获取单个物品的历史快照时间序列 |
 | `POST /api/market/seed-mock` | 写令牌 | 一键载入 PoE2 仿真行情、历史快照与示例预警 |
 | `GET / POST / PATCH / DELETE /api/alerts` | 写操作需令牌 | 价格预警规则管理（自动计算实时触发状态） |

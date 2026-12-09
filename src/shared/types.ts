@@ -9,9 +9,32 @@ export type ItemCategory =
   | 'soul_core'
   | 'base';
 
+export type PriceSource =
+  | 'dual_api'
+  | 'poe2scout'
+  | 'poe.ninja'
+  | 'trade2_live'
+  | 'helper_ingest'
+  | 'manual_override'
+  | 'mock'
+  | 'fallback_estimate'
+  | 'auto';
+
+export type PriceConfidence = 'high' | 'medium' | 'low';
+
 export type AlertCondition = 'below' | 'above';
 
-export type WorkbenchTab = 'arbitrage' | 'crafting' | 'bossing' | 'spikes';
+export type WorkbenchTab = 'arbitrage' | 'crafting' | 'bossing' | 'spikes' | 'tools';
+
+export type BossDifficultyTier = 0 | 1 | 2 | 3 | 4;
+
+export type MappingStrategyKey =
+  | 'breach'
+  | 'ritual'
+  | 'delirium'
+  | 'expedition'
+  | 'boss_rush'
+  | 'hybrid';
 
 export interface CurrencyRates {
   divineToExalted: number;
@@ -39,9 +62,28 @@ export interface MarketItem {
   unit: CurrencyUnit;
   sample_count: number;
   updated_at: string;
+  bid_price?: number | null;
+  ask_price?: number | null;
+  price_source?: PriceSource | string;
+  confidence?: PriceConfidence;
+  source_divergence_pct?: number | null;
+  trade_volume?: number | null;
+  secondary_price?: number | null;
   change_1h: number | null;
   change_4h: number | null;
   change_24h: number | null;
+}
+
+export interface MarketPair {
+  id: number;
+  league: string;
+  base_name: string;
+  quote_name: string;
+  rate: number;
+  reverse_rate: number;
+  volume_ex: number;
+  source: string;
+  updated_at: string;
 }
 
 export interface PriceAlert {
@@ -61,6 +103,56 @@ export interface PriceAlert {
   triggered: boolean;
 }
 
+export interface MappingSession {
+  id: number;
+  league: string;
+  strategy: MappingStrategyKey;
+  maps_run: number;
+  duration_minutes: number;
+  investment_ex: number;
+  gross_return_ex: number;
+  notes: string;
+  recorded_at: string;
+}
+
+export interface BossRunDropEntry {
+  itemName: string;
+  qty: number;
+  valueEx: number;
+}
+
+export interface BossRunRecord {
+  id: number;
+  league: string;
+  boss_id: string;
+  difficulty: BossDifficultyTier;
+  ticket_cost_ex: number;
+  gross_return_ex: number;
+  duration_minutes: number;
+  drops: BossRunDropEntry[];
+  notes: string;
+  recorded_at: string;
+}
+
+export interface SavedConfigRecord<T = unknown> {
+  id: number;
+  kind: 'crafting_preset' | 'bossing_config' | 'stash_list' | 'app_settings';
+  name: string;
+  league: string;
+  payload: T;
+  updated_at: string;
+}
+
+export interface AutomationSettings {
+  autoSyncEnabled: boolean;
+  autoSyncIntervalMinutes: number;
+  autoSyncLeague: string;
+  browserNotifyEnabled: boolean;
+  soundAlertEnabled: boolean;
+  webhookEnabled: boolean;
+  webhookUrl: string;
+}
+
 export interface TrimmedMedianResult {
   median: number;
   rawCount: number;
@@ -77,6 +169,7 @@ export interface IngestListingInput {
   unit?: string;
   category?: string;
   quantity?: number;
+  side?: 'bid' | 'ask';
 }
 
 export interface HelperIngestRequest {
@@ -94,6 +187,8 @@ export interface HelperIngestItemSummary {
   trimmed_count: number;
   dropped_low: number;
   dropped_high: number;
+  bid_price?: number | null;
+  ask_price?: number | null;
 }
 
 export interface HelperIngestResponse {
@@ -114,6 +209,8 @@ export interface HelperLookupResultItem {
   avg_price?: number;
   unit?: CurrencyUnit;
   sample_count?: number;
+  price_source?: string;
+  confidence?: PriceConfidence;
   change_1h?: number | null;
   change_4h?: number | null;
   change_24h?: number | null;
@@ -128,9 +225,9 @@ export interface HelperLookupResultItem {
 }
 
 export const DEFAULT_LEAGUES = [
-  'Dawn of the Hunt',
+  'Runes of Aldur',
+  'Forbidden Rites',
   'Standard',
-  'Dawn of the Hunt HC',
   'Hardcore',
 ] as const;
 
@@ -149,6 +246,43 @@ export const CATEGORY_LABELS: Record<ItemCategory, string> = {
   soul_core: '灵魂核心',
   base: '做装基底',
 };
+
+export const PRICE_SOURCE_LABELS: Record<string, string> = {
+  dual_api: '双源校验',
+  poe2scout: 'PoE2Scout',
+  'poe.ninja': 'poe.ninja',
+  trade2_live: 'Trade2实盘',
+  helper_ingest: 'Trade2油猴',
+  manual_override: '手动校准',
+  mock: '仿真行情',
+  fallback_estimate: '默认估算',
+  auto: '实时行情',
+};
+
+export const PRICE_CONFIDENCE_LABELS: Record<PriceConfidence, string> = {
+  high: '高可信',
+  medium: '中可信',
+  low: '低流动性',
+};
+
+export const MAPPING_STRATEGY_LABELS: Record<MappingStrategyKey, string> = {
+  breach: '裂隙 Breach',
+  ritual: '祭坛 Ritual',
+  delirium: '迷雾 Delirium',
+  expedition: '远征 Expedition',
+  boss_rush: '速刷首领 Boss Rush',
+  hybrid: '混合策略 Hybrid',
+};
+
+export const ALLOWED_WEBHOOK_HOSTS = [
+  'discord.com',
+  'discordapp.com',
+  'open.feishu.cn',
+  'oapi.dingtalk.com',
+  'qyapi.weixin.qq.com',
+  'sctapi.ftqq.com',
+  'hooks.slack.com',
+] as const;
 
 export function normalizeItemName(raw: string): string {
   return raw
@@ -183,6 +317,16 @@ export function normalizeCategory(raw?: string): ItemCategory {
     return val;
   }
   return 'currency';
+}
+
+export function normalizeConfidence(raw?: string | null): PriceConfidence {
+  if (raw === 'high' || raw === 'medium' || raw === 'low') return raw;
+  return 'medium';
+}
+
+export function formatPriceSource(source?: string | null): string {
+  if (!source) return '实时行情';
+  return PRICE_SOURCE_LABELS[source] ?? source;
 }
 
 export function convertPrice(

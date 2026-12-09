@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Bell, Pencil, Plus, Search, Trash2, X } from 'lucide-react';
+import { Bell, ExternalLink, Pencil, Plus, Search, Send, Settings2, Trash2, Volume2, X } from 'lucide-react';
 import {
   CartesianGrid,
   Line,
@@ -13,17 +13,29 @@ import {
   createAlert,
   deleteAlert,
   fetchItemHistory,
+  fetchSettings,
+  saveSettings,
+  testWebhook,
   updateAlert,
 } from '../lib/api';
+import {
+  buildTrade2SearchUrl,
+  playAlertChime,
+  sendBrowserAlertNotification,
+} from '../lib/poe2Tools';
 import {
   CATEGORY_LABELS,
   convertPrice,
   formatCurrency,
+  formatPriceSource,
   formatSignedPercent,
+  normalizeConfidence,
+  PRICE_CONFIDENCE_LABELS,
   UNIT_LABELS,
 } from '../shared/types';
 import type {
   AlertCondition,
+  AutomationSettings,
   CurrencyRates,
   CurrencyUnit,
   ItemCategory,
@@ -34,6 +46,7 @@ import type {
 
 interface MarketSpikeAlertsProps {
   league: string;
+  leagues: string[];
   items: MarketItem[];
   alerts: PriceAlert[];
   rates: CurrencyRates;
@@ -41,12 +54,14 @@ interface MarketSpikeAlertsProps {
   token: string;
   initialFocusItem?: string;
   onAlertsChanged: () => Promise<void>;
+  onSettingsChanged?: (settings: AutomationSettings) => void;
   onLoadMock: () => void;
   loading: boolean;
 }
 
 export function MarketSpikeAlerts({
   league,
+  leagues,
   items,
   alerts,
   rates,
@@ -54,15 +69,96 @@ export function MarketSpikeAlerts({
   token,
   initialFocusItem,
   onAlertsChanged,
+  onSettingsChanged,
   onLoadMock,
   loading,
 }: MarketSpikeAlertsProps) {
   const [windowKey, setWindowKey] = useState<'1h' | '4h' | '24h'>('24h');
   const [direction, setDirection] = useState<'all' | 'up' | 'down'>('all');
   const [minAbsPct, setMinAbsPct] = useState<number>(0);
-  const [minSamples, setMinSamples] = useState<number>(30);
+  const [minSamples, setMinSamples] = useState<number>(1);
   const [categoryFilter, setCategoryFilter] = useState<'all' | ItemCategory>('all');
   const [searchQuery, setSearchQuery] = useState<string>(initialFocusItem ?? '');
+
+  // Automation & Notification Settings State
+  const [showAutomation, setShowAutomation] = useState(false);
+  const [settings, setSettings] = useState<AutomationSettings>({
+    autoSyncEnabled: false,
+    autoSyncIntervalMinutes: 30,
+    autoSyncLeague: 'Standard',
+    browserNotifyEnabled: true,
+    soundAlertEnabled: false,
+    webhookEnabled: false,
+    webhookUrl: '',
+  });
+  const [savingSettings, setSavingSettings] = useState(false);
+  const [testingHook, setTestingHook] = useState(false);
+  const [settingsMsg, setSettingsMsg] = useState<string | null>(null);
+  const [settingsErr, setSettingsErr] = useState<string | null>(null);
+
+  useEffect(() => {
+    fetchSettings()
+      .then((res) => {
+        setSettings(res.settings);
+        onSettingsChanged?.(res.settings);
+      })
+      .catch(() => {
+        // non-fatal
+      });
+  }, []);
+
+  useEffect(() => {
+    if (initialFocusItem) {
+      setSearchQuery(initialFocusItem);
+      setSelectedItemName(initialFocusItem);
+    }
+  }, [initialFocusItem]);
+
+  const handleSaveAutomation = async () => {
+    setSavingSettings(true);
+    setSettingsErr(null);
+    setSettingsMsg(null);
+    try {
+      const saved = await saveSettings(settings, token);
+      setSettings(saved);
+      onSettingsChanged?.(saved);
+      setSettingsMsg('定时同步与通知配置已保存');
+      setTimeout(() => setSettingsMsg(null), 2600);
+    } catch (err) {
+      setSettingsErr(err instanceof Error ? err.message : '保存设置失败');
+    } finally {
+      setSavingSettings(false);
+    }
+  };
+
+  const handleEnableBrowserNotify = async () => {
+    if (typeof window === 'undefined' || !('Notification' in window)) {
+      setSettingsErr('当前浏览器不支持桌面通知');
+      return;
+    }
+    const perm = await Notification.requestPermission();
+    if (perm === 'granted') {
+      sendBrowserAlertNotification('PoE2 Market Atlas', '桌面价格预警通知已开启！');
+      if (settings.soundAlertEnabled) playAlertChime();
+      setSettingsMsg('浏览器桌面通知权限已授权');
+    } else {
+      setSettingsErr('浏览器桌面通知权限被拒绝，请在浏览器地址栏设置中开启');
+    }
+  };
+
+  const handleTestWebhook = async () => {
+    setTestingHook(true);
+    setSettingsErr(null);
+    setSettingsMsg(null);
+    try {
+      await testWebhook(settings.webhookUrl, token);
+      setSettingsMsg('测试消息已推送至目标 Webhook');
+    } catch (err) {
+      setSettingsErr(err instanceof Error ? err.message : 'Webhook 测试失败');
+    } finally {
+      setTestingHook(false);
+    }
+  };
 
   // Selected item for snapshot chart
   const [selectedItemName, setSelectedItemName] = useState<string | null>(
@@ -368,8 +464,161 @@ export function MarketSpikeAlerts({
                 className="w-44 pl-8 pr-2.5 py-1.5 text-xs bg-[#0C0E12] border border-[#252A36] rounded-md text-[#E6EAF2] placeholder:text-[#5B657A] focus:outline-none focus:border-[#C89B53]"
               />
             </div>
+
+            <button
+              type="button"
+              onClick={() => setShowAutomation((v) => !v)}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border transition-colors whitespace-nowrap ${
+                showAutomation || settings.autoSyncEnabled || settings.webhookEnabled
+                  ? 'border-[#C89B53] bg-[#1D222E] text-[#E4C07A]'
+                  : 'border-[#252A36] bg-[#0C0E12] text-[#CBD3E1] hover:border-[#3A4357]'
+              }`}
+            >
+              <Settings2 className="w-3.5 h-3.5" />
+              定时同步与通知
+            </button>
           </div>
         </div>
+
+        {/* Collapsible Auto-Sync & Notification Settings Panel */}
+        {showAutomation && (
+          <div className="mt-4 pt-4 border-t border-[#252A36] grid grid-cols-1 lg:grid-cols-12 gap-4 text-xs">
+            <div className="lg:col-span-5 space-y-3">
+              <div className="font-semibold text-[#E6EAF2]">
+                后台定时同步 (双源 API: PoE2Scout + poe.ninja)
+              </div>
+              <label className="flex items-center justify-between text-[#CBD3E1]">
+                <span>启用服务端定时自动拉取实时行情</span>
+                <input
+                  type="checkbox"
+                  checked={settings.autoSyncEnabled}
+                  onChange={(e) =>
+                    setSettings((s) => ({ ...s, autoSyncEnabled: e.target.checked }))
+                  }
+                />
+              </label>
+
+              <div className="flex items-center gap-3">
+                <label className="flex items-center gap-1.5 text-[#8F9AB0]">
+                  <span>间隔</span>
+                  <input
+                    type="number"
+                    min={10}
+                    max={360}
+                    step={5}
+                    value={settings.autoSyncIntervalMinutes}
+                    onChange={(e) =>
+                      setSettings((s) => ({
+                        ...s,
+                        autoSyncIntervalMinutes: Math.max(10, Number(e.target.value) || 30),
+                      }))
+                    }
+                    className="w-16 px-2 py-1 font-mono tabular-nums bg-[#0C0E12] border border-[#252A36] rounded text-[#E6EAF2] text-right"
+                  />
+                  <span>分钟</span>
+                </label>
+
+                <label className="flex items-center gap-1.5 text-[#8F9AB0] flex-1">
+                  <span>联赛</span>
+                  <select
+                    value={settings.autoSyncLeague}
+                    onChange={(e) =>
+                      setSettings((s) => ({ ...s, autoSyncLeague: e.target.value }))
+                    }
+                    className="flex-1 px-2 py-1 bg-[#0C0E12] border border-[#252A36] rounded text-[#E6EAF2]"
+                  >
+                    {leagues.map((lg) => (
+                      <option key={lg} value={lg}>
+                        {lg}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-3 pt-1">
+                <label className="inline-flex items-center gap-1.5 text-[#CBD3E1]">
+                  <input
+                    type="checkbox"
+                    checked={settings.browserNotifyEnabled}
+                    onChange={(e) =>
+                      setSettings((s) => ({ ...s, browserNotifyEnabled: e.target.checked }))
+                    }
+                  />
+                  桌面弹窗提醒
+                </label>
+                <label className="inline-flex items-center gap-1.5 text-[#CBD3E1]">
+                  <input
+                    type="checkbox"
+                    checked={settings.soundAlertEnabled}
+                    onChange={(e) =>
+                      setSettings((s) => ({ ...s, soundAlertEnabled: e.target.checked }))
+                    }
+                  />
+                  触发提示音
+                </label>
+                <button
+                  type="button"
+                  onClick={handleEnableBrowserNotify}
+                  className="inline-flex items-center gap-1 text-[#E4C07A] hover:underline"
+                >
+                  <Volume2 className="w-3.5 h-3.5" />
+                  授权并测试通知
+                </button>
+              </div>
+            </div>
+
+            <div className="lg:col-span-7 space-y-3 lg:border-l lg:border-[#252A36] lg:pl-4">
+              <div className="flex items-center justify-between">
+                <span className="font-semibold text-[#E6EAF2]">
+                  Webhook 外部推送（Discord / 飞书 / 钉钉 / 企业微信 / Server酱 / Slack）
+                </span>
+                <label className="inline-flex items-center gap-1.5 text-[#CBD3E1]">
+                  <input
+                    type="checkbox"
+                    checked={settings.webhookEnabled}
+                    onChange={(e) =>
+                      setSettings((s) => ({ ...s, webhookEnabled: e.target.checked }))
+                    }
+                  />
+                  启用推送
+                </label>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  type="url"
+                  value={settings.webhookUrl}
+                  onChange={(e) =>
+                    setSettings((s) => ({ ...s, webhookUrl: e.target.value }))
+                  }
+                  placeholder="https://discord.com/api/webhooks/... 或飞书/钉钉/企业微信 HTTPS 机器人地址"
+                  className="flex-1 min-w-[240px] px-2.5 py-1.5 bg-[#0C0E12] border border-[#252A36] rounded text-[#E6EAF2] placeholder:text-[#5B657A] focus:outline-none focus:border-[#C89B53]"
+                />
+                <button
+                  type="button"
+                  onClick={handleTestWebhook}
+                  disabled={testingHook || !settings.webhookUrl.trim()}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded border border-[#2E3545] text-[#CBD3E1] hover:border-[#C89B53] hover:text-[#E4C07A] disabled:opacity-40 whitespace-nowrap"
+                >
+                  <Send className="w-3.5 h-3.5" />
+                  {testingHook ? '发送中...' : '测试推送'}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleSaveAutomation}
+                  disabled={savingSettings}
+                  className="px-3.5 py-1.5 font-semibold rounded bg-[#C89B53] text-[#0C0E12] hover:bg-[#D9AF6B] disabled:opacity-50 whitespace-nowrap"
+                >
+                  {savingSettings ? '保存中...' : '保存配置'}
+                </button>
+              </div>
+
+              {settingsMsg && <div className="text-[#4ADE80]">{settingsMsg}</div>}
+              {settingsErr && <div className="text-[#EF4444]">{settingsErr}</div>}
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Main Split: Spike Table (Left) + Snapshot Chart & Price Alerts Manager (Right) */}
@@ -423,13 +672,45 @@ export function MarketSpikeAlerts({
                     >
                       <td className="py-2.5 px-4">
                         <div className="text-xs font-medium text-[#E6EAF2]">{item.name}</div>
-                        <div className="text-[11px] text-[#7A859C]">
-                          {CATEGORY_LABELS[item.category]}
+                        <div className="text-[11px] text-[#7A859C] flex flex-wrap items-center gap-x-1.5">
+                          <span>{CATEGORY_LABELS[item.category]}</span>
+                          <span aria-hidden="true">·</span>
+                          <span
+                            className={
+                              item.price_source === 'dual_api' || item.price_source === 'trade2_live'
+                                ? 'text-[#4ADE80]'
+                                : item.price_source === 'poe2scout' || item.price_source === 'poe.ninja'
+                                  ? 'text-[#9AA5B8]'
+                                  : 'text-[#6F7B91]'
+                            }
+                          >
+                            {formatPriceSource(item.price_source)}
+                          </span>
+                          <span aria-hidden="true">·</span>
+                          <span>
+                            {PRICE_CONFIDENCE_LABELS[normalizeConfidence(item.confidence)]}
+                          </span>
+                          {item.source_divergence_pct !== null &&
+                            item.source_divergence_pct !== undefined &&
+                            item.source_divergence_pct >= 18 && (
+                              <>
+                                <span aria-hidden="true">·</span>
+                                <span className="text-[#F59E0B] font-mono tabular-nums">
+                                  分歧 {item.source_divergence_pct.toFixed(0)}%
+                                </span>
+                              </>
+                            )}
                           {item.change_24h !== null && item.change_24h >= 15 && (
-                            <span className="ml-2 text-[#EAB308]">异动飙升</span>
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span className="text-[#EAB308]">异动飙升</span>
+                            </>
                           )}
                           {item.change_24h !== null && item.change_24h <= -12 && (
-                            <span className="ml-2 text-[#22C55E]">深度回调</span>
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span className="text-[#22C55E]">深度回调</span>
+                            </>
                           )}
                         </div>
                       </td>
@@ -488,18 +769,29 @@ export function MarketSpikeAlerts({
                 </h3>
                 {activeItem && (
                   <p className="text-xs text-[#8F9AB0] mt-0.5 font-mono tabular-nums">
-                    当前均价 {formatCurrency(convertPrice(activeItem.avg_price, activeItem.unit, baseCurrency, rates), baseCurrency)} · 24h {formatSignedPercent(activeItem.change_24h)}
+                    当前均价 {formatCurrency(convertPrice(activeItem.avg_price, activeItem.unit, baseCurrency, rates), baseCurrency)} · 24h {formatSignedPercent(activeItem.change_24h)} · {formatPriceSource(activeItem.price_source)}
                   </p>
                 )}
               </div>
               {activeItem && (
-                <button
-                  type="button"
-                  onClick={() => startCreateForItem(activeItem)}
-                  className="px-2.5 py-1 text-xs rounded bg-[#1D222E] border border-[#2E3545] text-[#E4C07A] hover:border-[#C89B53] whitespace-nowrap shrink-0"
-                >
-                  设为监控目标
-                </button>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <a
+                    href={buildTrade2SearchUrl(league, activeItem.name)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 px-2.5 py-1 text-xs rounded border border-[#2E3545] text-[#CBD3E1] hover:border-[#C89B53] hover:text-[#E4C07A] whitespace-nowrap"
+                  >
+                    Trade2
+                    <ExternalLink className="w-3 h-3" />
+                  </a>
+                  <button
+                    type="button"
+                    onClick={() => startCreateForItem(activeItem)}
+                    className="px-2.5 py-1 text-xs rounded bg-[#1D222E] border border-[#2E3545] text-[#E4C07A] hover:border-[#C89B53] whitespace-nowrap"
+                  >
+                    设为监控目标
+                  </button>
+                </div>
               )}
             </div>
 

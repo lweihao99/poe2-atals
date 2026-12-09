@@ -184,5 +184,7 @@ export function seedPoE2MockData(db: AtlasDatabase, league: string): {
     }
   }
 
+  db.recordSyncMetadata(league, 'mock', itemsSeeded, new Date(now).toISOString());
+
   return { itemsSeeded, snapshotsSeeded, alertsSeeded };
 }

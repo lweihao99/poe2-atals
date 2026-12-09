@@ -107,7 +107,9 @@ docker run -d \
 | Method & Route | Auth | Description |
 | :--- | :--- | :--- |
 | `GET /atlas-helper.user.js` | Public | Hosted Tampermonkey userscript pre-bound to current origin |
-| `GET /api/market?league=...` | Public | Aggregated market items, live rates, and league stats |
+| `GET /api/external/leagues` | Public | Fetches live active PoE2 leagues from `poe.ninja` |
+| `POST /api/market/sync-live` | Write Token | Syncs live PoE2 Currency, Ritual/Omens, Fragments, Essences, Soul Cores, Breach, Delirium & Expedition prices + sparkline snapshots from `poe.ninja` |
+| `GET /api/market?league=...` | Public | Aggregated market items, live rates, source metadata, and league stats |
 | `GET /api/market/history?league=...&item=...` | Public | Chronological snapshot series for an item |
 | `POST /api/market/seed-mock` | Write Token | Seeds realistic PoE2 mock items, snapshots, and alerts |
 | `GET / POST / PATCH / DELETE /api/alerts` | Write Token on mutations | Manage price alert rules with live trigger status |

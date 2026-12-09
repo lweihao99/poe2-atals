@@ -182,6 +182,7 @@ export function buildUserscript(defaultOrigin: string): string {
       name: haveName,
       price: unitPrice,
       unit,
+      side: 'ask',
       mode: 'trade2_exchange',
     };
   }
@@ -711,6 +712,7 @@ export function buildUserscript(defaultOrigin: string): string {
             name: l.name,
             price: l.price,
             unit: l.unit,
+            side: l.side,
           })),
         });
         setStatus(

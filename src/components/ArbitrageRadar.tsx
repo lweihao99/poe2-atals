@@ -1,11 +1,19 @@
 import { useMemo, useState } from 'react';
 import { ArrowRight, Check, Copy, Search } from 'lucide-react';
 import { scanArbitrageOpportunities } from '../lib/engines';
+import type { ArbitragePricingBasis } from '../lib/engines';
 import { formatCurrency, UNIT_LABELS } from '../shared/types';
-import type { CurrencyRates, CurrencyUnit, MarketItem } from '../shared/types';
+import type { CurrencyRates, CurrencyUnit, MarketItem, MarketPair } from '../shared/types';
+
+const PRICING_BASIS_META: Record<ArbitragePricingBasis, { label: string; color: string }> = {
+  real_orderbook: { label: 'Trade2实盘', color: 'text-[#4ADE80]' },
+  exchange_pair: { label: '交易所真实对', color: 'text-[#E4C07A]' },
+  estimated_spread: { label: '波动率估算', color: 'text-[#7A859C]' },
+};
 
 interface ArbitrageRadarProps {
   items: MarketItem[];
+  pairs?: MarketPair[];
   rates: CurrencyRates;
   baseCurrency: CurrencyUnit;
   onLoadMock: () => void;
@@ -14,6 +22,7 @@ interface ArbitrageRadarProps {
 
 export function ArbitrageRadar({
   items,
+  pairs = [],
   rates,
   baseCurrency,
   onLoadMock,
@@ -23,6 +32,7 @@ export function ArbitrageRadar({
   const [goldMultiplier, setGoldMultiplier] = useState<number>(1.0);
   const [minLiquidity, setMinLiquidity] = useState<number>(80);
   const [routeFilter, setRouteFilter] = useState<'all' | 'bidirectional' | 'triangular'>('all');
+  const [realPairsOnly, setRealPairsOnly] = useState<boolean>(false);
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -30,11 +40,13 @@ export function ArbitrageRadar({
   const opportunities = useMemo(() => {
     const raw = scanArbitrageOpportunities({
       items,
+      pairs,
       rates,
       baseCurrency,
       capital: Math.max(1, capital),
       goldMultiplier: Math.max(0.2, goldMultiplier),
       minLiquidity: Math.max(0, minLiquidity),
+      realPairsOnly,
     });
 
     return raw.filter((op) => {
@@ -48,7 +60,18 @@ export function ArbitrageRadar({
       }
       return true;
     });
-  }, [items, rates, baseCurrency, capital, goldMultiplier, minLiquidity, routeFilter, searchQuery]);
+  }, [
+    items,
+    pairs,
+    rates,
+    baseCurrency,
+    capital,
+    goldMultiplier,
+    minLiquidity,
+    realPairsOnly,
+    routeFilter,
+    searchQuery,
+  ]);
 
   const activeOpp =
     opportunities.find((o) => o.id === selectedId) ?? opportunities[0] ?? null;
@@ -90,30 +113,40 @@ export function ArbitrageRadar({
             <div>
               <h2 className="text-base font-semibold text-[#E6EAF2]">套利扫描参数</h2>
               <p className="text-xs text-[#8F9AB0] mt-0.5">
-                基于 Faustus 市集挂单价差与金币手续费，实时扫描双向与三角套利路径
+                优先采用交易所真实跨币交易对（当前已载入 {pairs.length} 组真实交易对）与油猴盘口，其余路径标注波动率估算
               </p>
             </div>
-            <div className="flex items-center gap-1 p-1 bg-[#0C0E12] border border-[#252A36] rounded-md">
-              {(
-                [
-                  { id: 'all', label: '全部路径' },
-                  { id: 'bidirectional', label: '双向套利' },
-                  { id: 'triangular', label: '三角套利' },
-                ] as const
-              ).map((tab) => (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => setRouteFilter(tab.id)}
-                  className={`px-3 py-1.5 text-xs font-medium rounded transition-colors whitespace-nowrap shrink-0 ${
-                    routeFilter === tab.id
-                      ? 'bg-[#212633] text-[#E4C07A]'
-                      : 'text-[#8F9AB0] hover:text-[#E6EAF2]'
-                  }`}
-                >
-                  {tab.label}
-                </button>
-              ))}
+            <div className="flex flex-wrap items-center gap-2">
+              <label className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs text-[#CBD3E1] bg-[#0C0E12] border border-[#252A36] rounded-md cursor-pointer select-none whitespace-nowrap">
+                <input
+                  type="checkbox"
+                  checked={realPairsOnly}
+                  onChange={(e) => setRealPairsOnly(e.target.checked)}
+                />
+                仅看真实盘口/交易对
+              </label>
+              <div className="flex items-center gap-1 p-1 bg-[#0C0E12] border border-[#252A36] rounded-md">
+                {(
+                  [
+                    { id: 'all', label: '全部路径' },
+                    { id: 'bidirectional', label: '双向套利' },
+                    { id: 'triangular', label: '三角套利' },
+                  ] as const
+                ).map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setRouteFilter(tab.id)}
+                    className={`px-3 py-1.5 text-xs font-medium rounded transition-colors whitespace-nowrap shrink-0 ${
+                      routeFilter === tab.id
+                        ? 'bg-[#212633] text-[#E4C07A]'
+                        : 'text-[#8F9AB0] hover:text-[#E6EAF2]'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
 
@@ -182,10 +215,14 @@ export function ArbitrageRadar({
                 <div className="mt-2 text-lg font-semibold text-[#E6EAF2] font-mono">
                   {activeOpp.pathLabel}
                 </div>
-                <div className="mt-1 text-xs text-[#8F9AB0] flex items-center gap-2">
+                <div className="mt-1 text-xs text-[#8F9AB0] flex flex-wrap items-center gap-2">
                   <span>{activeOpp.type === 'triangular' ? '三角套利' : '双向做市'}</span>
                   <span aria-hidden="true">·</span>
-                  <span className="tabular-nums">流动性 {activeOpp.minLiquidity} 单</span>
+                  <span className={PRICING_BASIS_META[activeOpp.pricingBasis].color}>
+                    {PRICING_BASIS_META[activeOpp.pricingBasis].label}
+                  </span>
+                  <span aria-hidden="true">·</span>
+                  <span className="tabular-nums">流动性 {activeOpp.minLiquidity}</span>
                   <span aria-hidden="true">·</span>
                   <span className="tabular-nums">消耗 {activeOpp.totalGold.toLocaleString()} 金币</span>
                 </div>
@@ -260,12 +297,17 @@ export function ArbitrageRadar({
                       }`}
                     >
                       <td className="py-3 px-4 font-mono text-xs text-[#E6EAF2] whitespace-nowrap">
-                        {op.pathLabel}
+                        <div>{op.pathLabel}</div>
+                        <div className="text-[11px] font-sans mt-0.5 flex items-center gap-1.5">
+                          <span className={PRICING_BASIS_META[op.pricingBasis].color}>
+                            {PRICING_BASIS_META[op.pricingBasis].label}
+                          </span>
+                          <span className="text-[#4B5568]" aria-hidden="true">·</span>
+                          <span className="text-[#7A859C] tabular-nums">样本 {op.minLiquidity}</span>
+                        </div>
                       </td>
                       <td className="py-3 px-3 text-xs text-[#9AA5B8] whitespace-nowrap">
                         {op.type === 'triangular' ? '三角' : '双向'}
-                        <span className="text-[#5C667A] mx-1.5">·</span>
-                        <span className="tabular-nums">{op.minLiquidity}</span>
                       </td>
                       <td className="py-3 px-3 text-right font-mono tabular-nums text-xs font-medium text-[#22C55E] whitespace-nowrap">
                         +{formatCurrency(op.netProfit, baseCurrency)}
